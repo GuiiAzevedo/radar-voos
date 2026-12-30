@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Radar de Voos</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#0b1020">
+<style>
+:root{--bg:#0b1020;--card:#151c33;--line:#26304f;--tx:#eef1fa;--mut:#93a0c2;--ac:#ffd84d;--ok:#4ade80}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,sans-serif;padding-bottom:40px}
+header{padding:16px 16px 8px}h1{margin:0;font-size:22px;color:var(--ac)}
+nav{display:flex;gap:6px;padding:8px 16px;position:sticky;top:0;background:var(--bg);z-index:2}
+nav button{flex:1}
+main{padding:0 16px;max-width:640px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+h2,h3{margin:0 0 8px;font-size:16px}
+label{display:block;color:var(--mut);font-size:13px;margin-top:8px}
+input,select,textarea{width:100%;background:var(--bg);color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:10px;font:inherit}
+textarea{min-height:130px}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+button,.btn{background:var(--card);color:var(--tx);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:inherit;text-decoration:none;display:inline-block;text-align:center}
+.pri,nav button.on{background:var(--ac);color:#111;border-color:var(--ac);font-weight:600}
+.links{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.price{font-size:28px;font-weight:700}.mut{color:var(--mut);font-size:13px}.ok{color:var(--ok)}
+svg{width:100%;height:80px;display:block}
+ul{padding-left:18px;margin:6px 0}
+</style>
+</head>
+<body>
+<header><h1>✈ Radar de Voos</h1><div class="mut" id="status"></div></header>
+<nav>
+<button data-t="rotas" class="on">Rotas</button><button data-t="tools">Ferramentas</button><button data-t="sync">Robô</button>
+</nav>
+<main id="main"></main>
+<script>
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+const brl=v=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
+const br=d=>d?d.split('-').reverse().join('/'):'';
+let rotas=load('rotas',null), hist={}, tab='rotas', sel=0, tool=0;
+const NEAR={GRU:'CGH,VCP',CGH:'GRU,VCP',VCP:'GRU,CGH',GIG:'SDU',SDU:'GIG',CNF:'PLU',PLU:'CNF',REC:'JPA,MCZ',JPA:'REC',MCZ:'REC',FLN:'NVT,JOI',NVT:'FLN',POA:'CXJ',SSA:'AJU',NAT:'JPA',CWB:'JOI,NVT',MCO:'MIA,TPA',MIA:'FLL,MCO',LIS:'OPO',CDG:'ORY',JFK:'EWR,LGA'};
+
+const gq=(r,o=r.de,p=r.para)=>`Flights from ${o} to ${p} on ${r.ida}`+(r.volta?` through ${r.volta}`:' one way');
+const gf=(r,o,p,gl='br',cur='BRL')=>`https://www.google.com/travel/flights?q=${encodeURIComponent(gq(r,o,p))}&curr=${cur}&gl=${gl}&hl=pt-BR`;
+const link=(u,t)=>`<a class="btn" target="_blank" rel="noopener" href="${esc(u)}">${esc(t)}</a>`;
+const yy=d=>d.slice(2).replace(/-/g,'');
+function sites(r){
+ const o=r.de.split(',')[0].toLowerCase(),p=r.para.split(',')[0].toLowerCase();
+ return [link(gf(r),'Google Flights'),
+ link(`https://www.skyscanner.com.br/transport/flights/${o}/${p}/${yy(r.ida)}/${r.volta?yy(r.volta)+'/':''}`,'Skyscanner'),
+ link(`https://www.kayak.com.br/flights/${o.toUpperCase()}-${p.toUpperCase()}/${r.ida}${r.volta?'/'+r.volta:''}`,'Kayak')].join('');
+}
+const id=r=>[r.de,r.para,r.ida,r.volta||''].join('|');
+
+function chart(h){
+ if(h.length<2)return'';
+ const v=h.map(x=>x.preco),mn=Math.min(...v),mx=Math.max(...v);
+ const pts=v.map((y,i)=>`${i/(v.length-1)*300},${75-(mx===mn?35:(y-mn)/(mx-mn)*70)}`).join(' ');
+ return `<svg viewBox="0 0 300 80" preserveAspectRatio="none"><polyline points="${pts}" fill="none" stroke="#ffd84d" stroke-width="2"/></svg>`;
+}
+function card(r,i){
+ const h=hist[id(r)]||[],last=h.at(-1);
+ let info='<div class="mut">Sem preço ainda. Configure o robô na aba Robô.</div>';
+ if(last){
+  const v=h.map(x=>x.preco);
+  info=`<div class="price ${r.alvo&&last.preco<=r.alvo?'ok':''}">${brl(last.preco)}</div>
+  <div class="mut">${esc(last.cia||'')} · visto em ${br(last.data)} · mínimo ${brl(Math.min(...v))} · máximo ${brl(Math.max(...v))}${last.faixa?` · faixa típica ${brl(last.faixa[0])}–${brl(last.faixa[1])}`:''}</div>${chart(h)}`;
+ }
+ return `<div class="card"><h2>${esc(r.de)} → ${esc(r.para)}</h2>
+ <div class="mut">${br(r.ida)}${r.volta?' – '+br(r.volta):' (só ida)'}${r.alvo?' · alvo '+brl(r.alvo):''}</div>${info}
+ <div class="links">${sites(r)}<button onclick="del(${i})">Excluir</button></div></div>`;
+}
+window.del=i=>{if(confirm('Excluir rota?')){rotas.splice(i,1);sel=0;save('rotas',rotas);render()}};
+
+const TOOLS=[
+{n:'1. Rotas ocultas',
+ p:'Atue como analista de preços de passagens. Para a minha rota, avalie aeroportos próximos, bilhetes separados, múltiplos trechos e hidden-city. Compare direto com desmembrado, explique a diferença e classifique as opções mais baratas, indicando o risco de cada uma.',
+ x:r=>{const O=r.de.split(','),P=r.para.split(',');const a=[...O,...O.flatMap(c=>(NEAR[c]||'').split(','))],b=[...P,...P.flatMap(c=>(NEAR[c]||'').split(','))];
+  const c=[];new Set(a.filter(Boolean)).forEach(o=>new Set(b.filter(Boolean)).forEach(p=>c.push(link(gf(r,o,p),o+' → '+p))));
+  return `<p>Aeroportos próximos:</p><div class="links">${c.slice(0,9).join('')}</div><p class="mut">Hidden-city (descer na conexão) viola o contrato da maioria das cias: o resto do bilhete é cancelado, a mala vai até o destino final e a conta de milhas pode ser punida. Bilhetes separados não têm conexão garantida.</p>`}},
+{n:'2. Regras tarifárias',
+ p:'Explique em termos simples as regras de tarifa, classes de passagem e condições de preço que valem para a minha rota, e como escolher a opção de menor custo total (bagagem, assento, remarcação e reembolso).',
+ x:()=>'<ul><li>Tarifa básica costuma não incluir mala despachada: some antes de comparar.</li><li>Confira o custo de remarcar e reembolsar.</li><li>No Brasil há 24h para desistir sem custo se comprou com 7 dias ou mais de antecedência.</li></ul>'},
+{n:'3. Manipulação de preços',
+ p:'Analise se buscas repetidas, cookies, dispositivo, IP e horário mudam o preço de passagens. Separe o que tem evidência do que é mito e dê um método de busca passo a passo para comparar corretamente.',
+ x:()=>'<p>Não há prova sólida de que cookies ou buscas repetidas subam o preço. As mudanças vêm principalmente de lotação, classes que esgotam e demanda.</p><ul><li>Compare no mesmo momento em aba anônima e normal.</li><li>Confira o total final na tela de pagamento.</li></ul>'},
+{n:'4. Monitorar quedas',
+ p:'Crie uma estratégia de acompanhamento de tarifas para a minha rota: frequência de busca, configuração de alertas, preço-alvo, quando desistir de esperar e exemplos práticos.',
+ x:r=>`<p>O robô busca 1x por dia e avisa quando chegar no alvo.</p><label>Preço-alvo (R$)</label><input type="number" id="alvo" value="${r.alvo||''}"><div class="links"><button onclick="setAlvo()">Salvar alvo</button>${link(gf(r),'Ligar alerta no Google Flights')}</div>`},
+{n:'5. Preço por país',
+ p:'Explique por que o preço da minha rota pode variar entre países e moedas de venda e descreva formas legais de acessar a tarifa mais barata, contando IOF, câmbio e restrições de pagamento.',
+ x:r=>`<div class="links">${[['br','BRL','Brasil'],['us','USD','EUA'],['ar','ARS','Argentina'],['pt','EUR','Portugal'],['cl','CLP','Chile']].map(([g,c,n])=>link(gf(r,r.de,r.para,g,c),n+' ('+c+')')).join('')}</div><p class="mut">Converta para reais e some IOF e spread do cartão.</p>`},
+{n:'6. Momento de comprar',
+ p:'Usando o histórico de preços abaixo (e dizendo quando ele for insuficiente), indique a melhor janela de compra e de partida para a minha rota e explique ciclos de demanda e liberação de assentos.',
+ x:r=>{const h=hist[id(r)]||[];if(!h.length)return'<p class="mut">Ainda sem histórico.</p>';const m=h.reduce((a,b)=>b.preco<a.preco?b:a);return `<p>${h.length} registro(s). Menor: <b>${brl(m.preco)}</b> em ${br(m.data)}. Hoje: ${brl(h.at(-1).preco)}.</p>${chart(h)}`}},
+{n:'7. Cia aérea x agências',
+ p:'Compare, para a minha rota, comprar na cia aérea, em grandes agências online, sites nacionais e plataformas menores: taxas de serviço, markups, descontos, suporte em caso de cancelamento.',
+ x:r=>`<div class="links">${sites(r)}${link('https://www.latamairlines.com/br/pt','LATAM')}${link('https://www.voegol.com.br','GOL')}${link('https://www.voeazul.com.br','Azul')}${link('https://www.decolar.com','Decolar')}${link('https://123milhas.com','123milhas')}</div><p class="mut">Compare o total final. Pesquise a reputação da agência antes de pagar.</p>`}
+];
+window.setAlvo=()=>{rotas[sel].alvo=Number($('#alvo').value)||null;save('rotas',rotas);$('#status').textContent='Alvo salvo. Envie ao robô na aba Robô.';draft()};
+function draft(){
+ const r=rotas[sel],h=(hist[id(r)]||[]).slice(-30);
+ $('#prompt').value=`${TOOLS[tool].p}\n\nRota: ${r.de} → ${r.para}\nIda: ${br(r.ida)}\nVolta: ${br(r.volta)||'só ida'}\nPreço-alvo: ${r.alvo?brl(r.alvo):'não definido'}\nHistórico: ${h.map(x=>br(x.data)+' '+brl(x.preco)).join('; ')||'nenhum'}\n\nPesquise na web para dados atuais. Não invente preços; diga o que não conseguir confirmar.`;
+}
+function render(){
+ document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
+ const m=$('#main');
+ if(tab==='rotas'){
+  m.innerHTML=`<form class="card" id="f"><h3>Nova rota</h3>
+  <div class="row"><div><label>Origem (IATA)</label><input name="de" value="GRU" required></div><div><label>Destino</label><input name="para" placeholder="REC" required></div></div>
+  <div class="row"><div><label>Ida</label><input type="date" name="ida" required></div><div><label>Volta</label><input type="date" name="volta"></div></div>
+  <label>Preço-alvo (R$)</label><input type="number" name="alvo">
+  <p class="mut">Vários aeroportos: GRU,CGH,VCP</p><button class="pri">Adicionar</button></form>`+rotas.map(card).join('');
+  $('#f').onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));
+   for(const k of ['de','para']){d[k]=d[k].toUpperCase().replace(/\s/g,'');if(!/^[A-Z]{3}(,[A-Z]{3})*$/.test(d[k]))return alert('Use códigos de 3 letras, ex.: GRU ou GRU,CGH')}
+   if(d.volta&&d.volta<d.ida)return alert('A volta é antes da ida.');
+   d.alvo=Number(d.alvo)||null;rotas.push(d);save('rotas',rotas);render()};
+ }else if(tab==='tools'){
+  if(!rotas.length){m.innerHTML='<div class="card">Adicione uma rota primeiro.</div>';return}
+  const r=rotas[sel];
+  m.innerHTML=`<label>Rota</label><select id="s">${rotas.map((r,i)=>`<option value="${i}" ${i===sel?'selected':''}>${esc(r.de+' → '+r.para+' '+br(r.ida))}</option>`).join('')}</select>
+  <label>Ferramenta</label><select id="t">${TOOLS.map((t,i)=>`<option value="${i}" ${i===tool?'selected':''}>${t.n}</option>`).join('')}</select>
+  <div class="card"><h3>${TOOLS[tool].n}</h3>${TOOLS[tool].x(r)}</div>
+  <div class="card"><h3>Análise com IA</h3><textarea id="prompt"></textarea><div class="links"><button id="cp">Copiar</button><button class="pri" id="ai">Abrir no Claude</button></div></div>`;
+  draft();
+  $('#s').onchange=e=>{sel=+e.target.value;render()};$('#t').onchange=e=>{tool=+e.target.value;render()};
+  $('#cp').onclick=()=>navigator.clipboard.writeText($('#prompt').value).then(()=>$('#cp').textContent='Copiado');
+  $('#ai').onclick=()=>open('https://claude.ai/new?q='+encodeURIComponent($('#prompt').value),'_blank');
+ }else{
+  const repo=load('repo','');
+  m.innerHTML=`<div class="card"><h3>Enviar rotas ao robô</h3><p class="mut">Sempre que mudar as rotas: copie, abra o rotas.json no GitHub, apague tudo, cole e confirme (Commit). Máximo de 8 rotas por causa do limite grátis.</p>
+  <label>Seu repositório (usuario/nome)</label><input id="repo" value="${esc(repo)}" placeholder="usuario/radar-voos">
+  <div class="links"><button class="pri" id="c">Copiar rotas</button><button id="o">Abrir rotas.json</button><button id="a">Abrir execuções do robô</button></div></div>`;
+  $('#repo').onchange=e=>save('repo',e.target.value.trim());
+  const go=p=>{const v=load('repo','');v?open(`https://github.com/${v}/${p}`,'_blank'):alert('Preencha o repositório.')};
+  $('#c').onclick=()=>navigator.clipboard.writeText(JSON.stringify(rotas,null,2)).then(()=>$('#c').textContent='Copiado');
+  $('#o').onclick=()=>go('edit/main/rotas.json');$('#a').onclick=()=>go('actions');
+ }
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
+(async()=>{
+ const get=f=>fetch(f,{cache:'no-store'}).then(r=>r.ok?r.json():null).catch(()=>null);
+ const [h,r]=await Promise.all([get('historico.json'),get('rotas.json')]);
+ hist=h||{};if(!rotas)rotas=r||[];render();
+})();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
